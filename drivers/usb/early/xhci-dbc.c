@@ -799,13 +799,37 @@ static void xdbc_handle_port_status(struct xdbc_trb *evt_trb)
 	writel(port_reg, &xdbc.xdbc_reg->portsc);
 }
 
+static bool xdbc_seg_has_trb(struct xdbc_segment *seg, u64 trb_dma)
+{
+	return trb_dma >= seg->dma &&
+	       trb_dma < seg->dma + XDBC_TRBS_PER_SEGMENT * sizeof(struct xdbc_trb);
+}
+
+/*
+ * Controllers don't agree on the endpoint IDs reported in DbC transfer
+ * events: Intel uses 2/3, some AMD controllers 0/1 and others 1/2. Use the
+ * ring that the completed TRB belongs to and fall back to the ID otherwise.
+ */
+static int xdbc_tx_event_ep_id(struct xdbc_trb *evt_trb)
+{
+	u64 trb_dma = le32_to_cpu(evt_trb->field[0]) |
+		      (u64)le32_to_cpu(evt_trb->field[1]) << 32;
+
+	if (xdbc_seg_has_trb(&xdbc.out_seg, trb_dma))
+		return XDBC_EPID_OUT;
+	if (xdbc_seg_has_trb(&xdbc.in_seg, trb_dma))
+		return XDBC_EPID_IN;
+
+	return TRB_TO_EP_ID(le32_to_cpu(evt_trb->field[3]));
+}
+
 static void xdbc_handle_tx_event(struct xdbc_trb *evt_trb)
 {
 	u32 comp_code;
 	int ep_id;
 
 	comp_code	= GET_COMP_CODE(le32_to_cpu(evt_trb->field[2]));
-	ep_id		= TRB_TO_EP_ID(le32_to_cpu(evt_trb->field[3]));
+	ep_id		= xdbc_tx_event_ep_id(evt_trb);
 
 	switch (comp_code) {
 	case COMP_SUCCESS:
