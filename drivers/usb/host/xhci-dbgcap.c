@@ -812,11 +812,38 @@ dbc_handle_port_status(struct xhci_dbc *dbc, union xhci_trb *event)
 	writel(portsc & ~DBC_PORTSC_RESET_CHANGE, &dbc->regs->portsc);
 }
 
+static bool dbc_ring_has_trb(struct xhci_ring *ring, u64 trb_dma)
+{
+	struct xhci_segment *seg = ring->first_seg;
+
+	return trb_dma >= seg->dma && trb_dma < seg->dma + TRB_SEGMENT_SIZE;
+}
+
+/*
+ * Not all controllers number the DbC endpoints in transfer events the same
+ * way: Intel uses 2 for bulk OUT and 3 for bulk IN, AMD uses 1 and 2. Use the
+ * ring the completed TRB belongs to and only fall back to the endpoint ID if
+ * the TRB isn't on either ring.
+ */
+static bool dbc_xfer_event_is_out(struct xhci_dbc *dbc, union xhci_trb *event,
+				  int ep_id)
+{
+	u64 trb_dma = le64_to_cpu(event->trans_event.buffer);
+
+	if (dbc_ring_has_trb(get_out_ep(dbc)->ring, trb_dma))
+		return true;
+	if (dbc_ring_has_trb(get_in_ep(dbc)->ring, trb_dma))
+		return false;
+
+	return ep_id == EPID_OUT;
+}
+
 static void dbc_handle_xfer_event(struct xhci_dbc *dbc, union xhci_trb *event)
 {
 	struct dbc_ep		*dep;
 	struct xhci_ring	*ring;
 	int			ep_id;
+	bool			is_out;
 	int			status;
 	struct xhci_ep_ctx	*ep_ctx;
 	u32			comp_code;
@@ -826,10 +853,9 @@ static void dbc_handle_xfer_event(struct xhci_dbc *dbc, union xhci_trb *event)
 	comp_code	= GET_COMP_CODE(le32_to_cpu(event->generic.field[2]));
 	remain_length	= EVENT_TRB_LEN(le32_to_cpu(event->generic.field[2]));
 	ep_id		= TRB_TO_EP_ID(le32_to_cpu(event->generic.field[3]));
-	dep		= (ep_id == EPID_OUT) ?
-				get_out_ep(dbc) : get_in_ep(dbc);
-	ep_ctx		= (ep_id == EPID_OUT) ?
-				dbc_bulkout_ctx(dbc) : dbc_bulkin_ctx(dbc);
+	is_out		= dbc_xfer_event_is_out(dbc, event, ep_id);
+	dep		= is_out ? get_out_ep(dbc) : get_in_ep(dbc);
+	ep_ctx		= is_out ? dbc_bulkout_ctx(dbc) : dbc_bulkin_ctx(dbc);
 	ring		= dep->ring;
 
 	/* Match the pending request: */
