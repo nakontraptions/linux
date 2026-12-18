@@ -439,28 +439,32 @@ static void xdbc_do_reset_debug_port(u32 id, u32 count)
 
 static void xdbc_reset_debug_port(void)
 {
-	u32 val, port_offset, port_count;
-	int offset = 0;
+	u32 val, next, port_offset, port_count;
+	int offset;
 
-	do {
-		offset = xhci_find_next_ext_cap(xdbc.xhci_base, offset, XHCI_EXT_CAPS_PROTOCOL);
-		if (!offset)
-			break;
+	/*
+	 * Walk the capability list by hand so the walk stays inside the mapped
+	 * registers when only part of the BAR could be mapped.
+	 */
+	offset = xhci_find_next_ext_cap(xdbc.xhci_base, 0, 0);
 
+	while (offset && offset + 12 <= xdbc.xhci_mapped_length) {
 		val = readl(xdbc.xhci_base + offset);
-		if (XHCI_EXT_PORT_MAJOR(val) != 0x3)
-			continue;
 
-		val = readl(xdbc.xhci_base + offset + 8);
-		port_offset = XHCI_EXT_PORT_OFF(val);
-		port_count = XHCI_EXT_PORT_COUNT(val);
+		if (XHCI_EXT_CAPS_ID(val) == XHCI_EXT_CAPS_PROTOCOL &&
+		    XHCI_EXT_PORT_MAJOR(val) == 0x3) {
+			port_offset = XHCI_EXT_PORT_OFF(readl(xdbc.xhci_base + offset + 8));
+			port_count = XHCI_EXT_PORT_COUNT(readl(xdbc.xhci_base + offset + 8));
 
-		xdbc_do_reset_debug_port(port_offset, port_count);
+			xdbc_do_reset_debug_port(port_offset, port_count);
+		}
 
-		/* avoid reading past first usb3 port capability in limited mmio map case */
-		if (xdbc.xhci_length != xdbc.xhci_mapped_length)
+		next = XHCI_EXT_CAPS_NEXT(val);
+		if (!next)
 			break;
-	} while (1);
+
+		offset += next << 2;
+	}
 }
 
 static void
