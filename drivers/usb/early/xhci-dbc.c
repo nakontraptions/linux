@@ -506,7 +506,7 @@ static int xdbc_start(void)
 	}
 
 	/* Reset port to avoid bus hang: */
-	if (xdbc.vendor == PCI_VENDOR_ID_INTEL)
+	if (xdbc.vendor == PCI_VENDOR_ID_INTEL || xdbc.vendor == PCI_VENDOR_ID_AMD)
 		xdbc_reset_debug_port();
 
 	/* Wait for port connection: */
