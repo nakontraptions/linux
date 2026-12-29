@@ -1324,8 +1324,10 @@ static int btusb_recv_event(struct hci_dev *hdev, struct sk_buff *skb)
 	err = data->recv_event(hdev, skb);
 
 	if (data->intr_interval) {
-		/* Trigger dequeue immediately if an event is received */
-		schedule_delayed_work(&data->rx_work, 0);
+		/* Trigger dequeue immediately if an event is received even
+		 * if ACL packets are already waiting for the interval to end
+		 */
+		mod_delayed_work(system_percpu_wq, &data->rx_work, 0);
 	}
 
 	return err;
